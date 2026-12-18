@@ -124,11 +124,23 @@ function build_nginx_image(){
 }
 
 # 可选: 有本地 registry（如 kind 环境 localhost:5000）时打 tag 推送，失败不阻断。
+# 先探测 /v2/ 再 push：没有 registry 时 docker push 要等满 TCP 连接超时（实测 30s）
+# 才返回，而这次构建里真正的 docker build 只要 ~4s——空等占了整次构建的 65%。
+# curl 探测 2s 封顶；无 curl 的环境退回直接 push（保持原行为）。
+function registry_reachable(){
+    command -v curl >/dev/null 2>&1 || return 0
+    [ "$(curl -s -m 2 -o /dev/null -w '%{http_code}' "http://localhost:5000/v2/" 2>/dev/null)" != "000" ]
+}
+
 function push_to_local_registry(){
+    if ! registry_reachable; then
+        echo "no local registry at localhost:5000, skip push."
+        return 0
+    fi
     if sdp_push "localhost:5000/${component}:${version}" 2>/dev/null; then
         echo "${component} pushed to localhost:5000."
     else
-        echo "WARN: push to localhost:5000 failed (no local registry?), skip."
+        echo "WARN: push to localhost:5000 failed, skip."
     fi
 }
 
